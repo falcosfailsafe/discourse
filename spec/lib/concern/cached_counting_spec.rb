@@ -62,6 +62,35 @@ RSpec.describe CachedCounting do
 
         expect(TestCachedCounting.data).to eq({ "b" => 1 })
       end
+
+      it "continues flushing remaining keys when one key raises an error" do
+        Discourse.redis.without_namespace.hincrby(
+          CachedCounting::COUNTER_REDIS_HASH,
+          "NonExistentCounterClass,#{RailsMultisite::ConnectionManagement.current_db},#{Time.zone.now.strftime("%Y%m%d")},bad",
+          1,
+        )
+        CachedCounting.queue("good", TestCachedCounting)
+
+        Discourse.expects(:warn_exception).with(
+          instance_of(NameError),
+          message: "Unexpected error while processing cached counts",
+        )
+
+        CachedCounting.flush_in_memory
+        CachedCounting.flush_to_db
+
+        expect(TestCachedCounting.data).to eq({ "good" => 1 })
+      end
+
+      it "re-raises PG::ReadOnlySqlTransaction without warning" do
+        CachedCounting.queue("ro", TestCachedCounting)
+        TestCachedCounting.expects(:write_cache!).raises(PG::ReadOnlySqlTransaction)
+        Discourse.expects(:warn_exception).never
+
+        CachedCounting.flush_in_memory
+
+        expect { CachedCounting.flush_to_db }.to raise_error(PG::ReadOnlySqlTransaction)
+      end
     end
   end
 

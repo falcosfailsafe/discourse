@@ -67,19 +67,27 @@ module CachedCounting
       flush_in_memory
       if (iterations >= FLUSH_DB_ITERATIONS) || @flush
         iterations = 0
-        flush_to_db
-        @flush = false
+        begin
+          flush_to_db
+        ensure
+          @flush = false
+        end
       end
       iterations += 1
     end
   rescue => ex
     if Redis::ReadOnlyError === ex
       # do not warn for Redis readonly mode
-    elsif PG::ReadOnlySqlTransaction === ex
+    elsif pg_readonly_error?(ex)
       # do not warn for PG readonly mode
     else
       Discourse.warn_exception(ex, message: "Unexpected error while processing cached counts")
     end
+  end
+
+  def self.pg_readonly_error?(ex)
+    PG::ReadOnlySqlTransaction === ex || PG::ReadOnlySqlTransaction === ex.cause ||
+      ActiveRecord::ReadOnlyError === ex
   end
 
   def self.flush
@@ -127,16 +135,25 @@ module CachedCounting
             # unlikely (protected by mutex), but protect just in case
             # could be a race condition in test
             if val > 0
-              klass_name, db, date, local_key = key.split(",", 4)
+              begin
+                klass_name, db, date, local_key = key.split(",", 4)
 
-              # the site may have been deleted since the count was recorded
-              next if !RailsMultisite::ConnectionManagement.has_db?(db)
+                # the site may have been deleted since the count was recorded
+                next if !RailsMultisite::ConnectionManagement.has_db?(db)
 
-              date = Date.strptime(date, "%Y%m%d")
-              klass = Module.const_get(klass_name)
+                date = Date.strptime(date, "%Y%m%d")
+                klass = Module.const_get(klass_name)
 
-              RailsMultisite::ConnectionManagement.with_connection(db) do
-                klass.write_cache!(local_key, val, date)
+                RailsMultisite::ConnectionManagement.with_connection(db) do
+                  klass.write_cache!(local_key, val, date)
+                end
+              rescue => ex
+                raise if pg_readonly_error?(ex)
+
+                Discourse.warn_exception(
+                  ex,
+                  message: "Unexpected error while processing cached counts",
+                )
               end
             end
           end

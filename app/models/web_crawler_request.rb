@@ -3,6 +3,11 @@
 class WebCrawlerRequest < ActiveRecord::Base
   include CachedCounting
 
+  # PostgreSQL btree v4 has a 2704-byte index row limit on (date, user_agent).
+  # Truncate by bytes after UTF-8 encoding so multi-byte characters and invalid
+  # byte replacements can never exceed the index limit or bloat Redis keys.
+  MAX_USER_AGENT_BYTES = 1000
+
   cattr_accessor :max_record_age, :max_records_per_day
 
   # only keep the top records based on request count
@@ -11,27 +16,32 @@ class WebCrawlerRequest < ActiveRecord::Base
   # delete records older than this
   self.max_record_age = 30.days
 
+  def self.truncate_user_agent(user_agent)
+    return "" if user_agent.nil?
+
+    user_agent = HttpUserAgentEncoder.ensure_utf8(user_agent.to_s)
+    user_agent = user_agent.delete("\0") if user_agent.include?("\0")
+
+    if user_agent.bytesize > MAX_USER_AGENT_BYTES
+      user_agent = user_agent.byteslice(0, MAX_USER_AGENT_BYTES).scrub("")
+    end
+
+    user_agent
+  end
+
   def self.increment!(user_agent)
-    perform_increment!(user_agent)
+    perform_increment!(truncate_user_agent(user_agent))
   end
 
   def self.write_cache!(user_agent, count, date)
-    where(id: request_id(date: date, user_agent: user_agent)).update_all(
-      ["count = count + ?", count],
-    )
-  end
+    user_agent = truncate_user_agent(user_agent)
 
-  protected
-
-  def self.request_id(date:, user_agent:, retries: 0)
-    id = where(date: date, user_agent: user_agent).pick(:id)
-    id ||= create!({ date: date, user_agent: user_agent }.merge(count: 0)).id
-  rescue StandardError # primary key violation
-    if retries == 0
-      request_id(date: date, user_agent: user_agent, retries: 1)
-    else
-      raise
-    end
+    DB.exec(<<~SQL, date: date, user_agent: user_agent, count: count)
+      INSERT INTO web_crawler_requests (date, user_agent, count)
+      VALUES (:date, :user_agent, :count)
+      ON CONFLICT (date, user_agent)
+      DO UPDATE SET count = web_crawler_requests.count + excluded.count
+    SQL
   end
 end
 
