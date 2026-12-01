@@ -368,6 +368,76 @@ RSpec.describe DiscourseAi::Admin::AiConceptsController do
     end
   end
 
+  describe "GET /admin/plugins/discourse-ai/ai-concepts/tree.json" do
+    it "returns a lean non-retired hierarchy node list with usage counts and supports include_retired" do
+      root =
+        Fabricate(
+          :inferred_concept,
+          name: "Infrastructure",
+          description: "Long description",
+          status: :active,
+        )
+      child = Fabricate(:inferred_concept, name: "Kubernetes", parent: root, status: :candidate)
+      retired = Fabricate(:inferred_concept, name: "Legacy VM", status: :retired)
+      topic = Fabricate(:topic)
+      InferredConceptTopic.create!(inferred_concept: child, topic: topic)
+
+      sign_in(admin)
+      get "/admin/plugins/discourse-ai/ai-concepts/tree.json"
+
+      expect(response.status).to eq(200)
+      json = response.parsed_body
+      by_id = json["nodes"].index_by { |n| n["id"] }
+
+      expect(by_id.keys).to include(root.id, child.id)
+      expect(by_id.keys).not_to include(retired.id)
+      expect(by_id[root.id]).not_to have_key("description")
+      expect(by_id[child.id]["parent_id"]).to eq(root.id)
+      expect(by_id[child.id]["topics_count"]).to eq(1)
+      expect(json["meta"]["counts"]["retired"]).to be >= 1
+
+      get "/admin/plugins/discourse-ai/ai-concepts/tree.json", params: { include_retired: true }
+      expect(response.status).to eq(200)
+      expect(response.parsed_body["nodes"].map { |n| n["id"] }).to include(retired.id)
+    end
+
+    it "denies access to non-admins" do
+      sign_in(user)
+      get "/admin/plugins/discourse-ai/ai-concepts/tree.json"
+      expect(response.status).to eq(404)
+    end
+  end
+
+  describe "GET /admin/plugins/discourse-ai/ai-concepts/:id.json hierarchy fields" do
+    it "returns root-to-parent ancestors and child topic/sub-concept counts" do
+      grandparent = Fabricate(:inferred_concept, name: "Platform", status: :active)
+      parent =
+        Fabricate(:inferred_concept, name: "Containers", parent: grandparent, status: :active)
+      concept = Fabricate(:inferred_concept, name: "Docker", parent: parent, status: :active)
+      child = Fabricate(:inferred_concept, name: "Networking", parent: concept, status: :active)
+      Fabricate(:inferred_concept, name: "NGINX", parent: child, status: :candidate)
+      InferredConceptTopic.create!(inferred_concept: child, topic: Fabricate(:topic))
+
+      sign_in(admin)
+      get "/admin/plugins/discourse-ai/ai-concepts/#{concept.id}.json"
+
+      expect(response.status).to eq(200)
+      json = response.parsed_body
+      expect(json["ancestors"].map { |a| a["name"] }).to eq(%w[Platform Containers])
+      expect(json["children"]).to eq(
+        [
+          {
+            "id" => child.id,
+            "name" => "Networking",
+            "status" => "active",
+            "topics_count" => 1,
+            "children_count" => 1,
+          },
+        ],
+      )
+    end
+  end
+
   describe "client translations" do
     it "keeps secrets.modal and concepts keys under their expected scopes" do
       expect(I18n.t("js.discourse_ai.secrets.modal.title")).to eq("Create new credential")

@@ -1,6 +1,7 @@
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { concat, fn } from "@ember/helper";
+import { on } from "@ember/modifier";
 import { action } from "@ember/object";
 import didUpdate from "@ember/render-modifiers/modifiers/did-update";
 import { LinkTo } from "@ember/routing";
@@ -17,10 +18,43 @@ import DButton from "discourse/ui-kit/d-button";
 import DDropdownMenu from "discourse/ui-kit/d-dropdown-menu";
 import DFilterControls from "discourse/ui-kit/d-filter-controls";
 import DPageSubheader from "discourse/ui-kit/d-page-subheader";
+import dIcon from "discourse/ui-kit/helpers/d-icon";
 import { i18n } from "discourse-i18n";
+import AiConceptsHierarchy from "discourse/plugins/discourse-ai/discourse/components/ai-concepts-hierarchy";
 import AiConceptMergeModal from "discourse/plugins/discourse-ai/discourse/components/modal/ai-concept-merge-modal";
 
 const SEED_STATUS_CHANNEL = "/discourse-ai/admin/inferred-concepts/seed";
+const VALID_VIEWS = ["list", "tree", "icicle"];
+
+function isConceptsAdminRoute() {
+  try {
+    return window.location.pathname.includes("/ai-concepts");
+  } catch {
+    return false;
+  }
+}
+
+function readInitialViewState() {
+  if (!isConceptsAdminRoute()) {
+    return { view: "list" };
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const view = params.get("view");
+    return {
+      view: VALID_VIEWS.includes(view) ? view : "list",
+      preset: params.get("preset") || null,
+      focusName: params.get("focus") || null,
+      selectName: params.get("select") || null,
+      colorBy: params.get("colorBy") || null,
+      metric: params.get("metric") || null,
+      scope: params.get("scope") || null,
+    };
+  } catch {
+    return { view: "list" };
+  }
+}
 
 export default class AiConceptsList extends Component {
   @service adminPluginNavManager;
@@ -38,9 +72,14 @@ export default class AiConceptsList extends Component {
   #overrideMeta = tracked(null);
   #requestId = 0;
   #status = tracked(null);
+  #viewMode = tracked("list");
+  #initialHierarchyState = {};
 
   constructor() {
     super(...arguments);
+    const parsed = readInitialViewState();
+    this.#viewMode.value = parsed.view;
+    this.#initialHierarchyState = parsed;
     this.messageBus.subscribe(SEED_STATUS_CHANNEL, this.onSeedStatusUpdate);
   }
 
@@ -48,6 +87,18 @@ export default class AiConceptsList extends Component {
     super.willDestroy(...arguments);
     cancel(this.#filterDebounce);
     this.messageBus.unsubscribe(SEED_STATUS_CHANNEL, this.onSeedStatusUpdate);
+  }
+
+  get viewMode() {
+    return this.#viewMode.value;
+  }
+
+  get initialHierarchyState() {
+    return this.#initialHierarchyState;
+  }
+
+  get isHierarchyView() {
+    return this.viewMode !== "list";
   }
 
   get concepts() {
@@ -161,6 +212,41 @@ export default class AiConceptsList extends Component {
         label: i18n("discourse_ai.concepts.sort.created_at"),
       },
     ];
+  }
+
+  @action
+  setViewMode(mode) {
+    if (!VALID_VIEWS.includes(mode)) {
+      return;
+    }
+    this.#viewMode.value = mode;
+    if (!isConceptsAdminRoute()) {
+      return;
+    }
+    try {
+      const url = new URL(window.location.href);
+      if (mode === "list") {
+        url.searchParams.delete("view");
+      } else {
+        url.searchParams.set("view", mode);
+      }
+      window.history.replaceState(window.history.state, "", url.toString());
+    } catch {
+      // ignore in non-browser contexts
+    }
+  }
+
+  @action
+  openMergeModalFromHierarchy(concept, onAfterMerge) {
+    this.modal.show(AiConceptMergeModal, {
+      model: {
+        concept,
+        onMerged: () => {
+          onAfterMerge?.();
+          this.#refreshList();
+        },
+      },
+    });
   }
 
   @action
@@ -505,202 +591,257 @@ export default class AiConceptsList extends Component {
           </div>
         {{/if}}
 
-        <DFilterControls
-          @array={{this.concepts}}
-          @defaultDropdownValue="all"
-          @defaultSort="usage"
-          @dropdownFilterQueryParam="status"
-          @dropdownOptions={{this.statusOptions}}
-          @dropdownValue={{this.selectedStatus}}
-          @initialTextFilter={{@filter}}
-          @inputPlaceholder={{i18n "discourse_ai.concepts.filter_placeholder"}}
-          @loading={{this.isLoading}}
-          @noResultsMessage={{i18n "discourse_ai.concepts.no_results"}}
-          @onDropdownFilterChange={{this.onStatusChange}}
-          @onResetFilters={{this.clearFilters}}
-          @onSortChange={{this.onSortChange}}
-          @onTextFilterChange={{this.onTextFilterChange}}
-          @sortOptions={{this.sortOptions}}
-          @sortQueryParam="order"
-          @textFilterQueryParam="filter"
+        <div
+          aria-label={{i18n "discourse_ai.concepts.views.label"}}
+          class="ai-concepts-view-switcher"
+          role="tablist"
         >
-          <:content as |concepts|>
-            <table class="d-table ai-concepts-list__table">
-              <thead class="d-table__header">
-                <tr>
-                  <th>{{i18n "discourse_ai.concepts.columns.name"}}</th>
-                  <th>{{i18n "discourse_ai.concepts.columns.status"}}</th>
-                  <th>{{i18n "discourse_ai.concepts.columns.topics"}}</th>
-                  {{#if this.showPostsColumn}}
-                    <th>{{i18n "discourse_ai.concepts.columns.posts"}}</th>
-                  {{/if}}
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody class="d-table__body">
-                {{#each concepts as |concept|}}
-                  <tr
-                    class="ai-concepts-list__row d-table__row"
-                    data-concept-id={{concept.id}}
-                  >
-                    <td class="d-table__cell --overview">
-                      <LinkTo
-                        class="d-table__overview-link"
-                        @model={{concept.id}}
-                        @route="adminPlugins.show.discourse-ai-concepts.edit"
-                      >
-                        <span class="d-table__overview-name">
-                          {{concept.name}}
-                        </span>
-                      </LinkTo>
-                      {{#if concept.description}}
-                        <div class="ai-concepts-list__description">
-                          {{concept.description}}
-                        </div>
-                      {{/if}}
-                      {{#if concept.aliases.length}}
-                        <div class="ai-concepts-list__aliases">
-                          {{#each concept.aliases as |aliasName|}}
-                            <span class="ai-concepts-list__alias">
-                              {{aliasName}}
-                            </span>
-                          {{/each}}
-                        </div>
-                      {{/if}}
-                      {{#if concept.parent_name}}
-                        <div class="ai-concepts-list__parent">
-                          {{i18n
-                            "discourse_ai.concepts.parent_label"
-                            name=concept.parent_name
-                          }}
-                        </div>
-                      {{/if}}
-                    </td>
-                    <td class="d-table__cell --detail">
-                      <div class="d-table__mobile-label">
-                        {{i18n "discourse_ai.concepts.columns.status"}}
-                      </div>
-                      <span
-                        class="ai-concept-status"
-                        data-status={{concept.status}}
-                      >
-                        {{i18n
-                          (concat
-                            "discourse_ai.concepts.statuses." concept.status
-                          )
-                        }}
-                      </span>
-                    </td>
-                    <td class="d-table__cell --detail">
-                      <div class="d-table__mobile-label">
-                        {{i18n "discourse_ai.concepts.columns.topics"}}
-                      </div>
-                      {{concept.topics_count}}
-                    </td>
+          <button
+            aria-selected={{eq this.viewMode "list"}}
+            class="ai-concepts-view-switcher__tab
+              {{if (eq this.viewMode 'list') '--active'}}"
+            data-view="list"
+            role="tab"
+            type="button"
+            {{on "click" (fn this.setViewMode "list")}}
+          >
+            {{dIcon "list"}}
+            <span>{{i18n "discourse_ai.concepts.views.list"}}</span>
+          </button>
+          <button
+            aria-selected={{eq this.viewMode "tree"}}
+            class="ai-concepts-view-switcher__tab
+              {{if (eq this.viewMode 'tree') '--active'}}"
+            data-view="tree"
+            role="tab"
+            type="button"
+            {{on "click" (fn this.setViewMode "tree")}}
+          >
+            {{dIcon "bars-staggered"}}
+            <span>{{i18n "discourse_ai.concepts.views.tree"}}</span>
+          </button>
+          <button
+            aria-selected={{eq this.viewMode "icicle"}}
+            class="ai-concepts-view-switcher__tab
+              {{if (eq this.viewMode 'icicle') '--active'}}"
+            data-view="icicle"
+            role="tab"
+            type="button"
+            {{on "click" (fn this.setViewMode "icicle")}}
+          >
+            {{dIcon "chart-bar"}}
+            <span>{{i18n "discourse_ai.concepts.views.depth_map"}}</span>
+          </button>
+        </div>
+
+        {{#if this.isHierarchyView}}
+          <AiConceptsHierarchy
+            @initialState={{this.initialHierarchyState}}
+            @mode={{this.viewMode}}
+            @onMutated={{this.refreshList}}
+            @onOpenMergeModal={{this.openMergeModalFromHierarchy}}
+            @onSwitchMode={{this.setViewMode}}
+          />
+        {{else}}
+          <DFilterControls
+            @array={{this.concepts}}
+            @defaultDropdownValue="all"
+            @defaultSort="usage"
+            @dropdownFilterQueryParam="status"
+            @dropdownOptions={{this.statusOptions}}
+            @dropdownValue={{this.selectedStatus}}
+            @initialTextFilter={{@filter}}
+            @inputPlaceholder={{i18n
+              "discourse_ai.concepts.filter_placeholder"
+            }}
+            @loading={{this.isLoading}}
+            @noResultsMessage={{i18n "discourse_ai.concepts.no_results"}}
+            @onDropdownFilterChange={{this.onStatusChange}}
+            @onResetFilters={{this.clearFilters}}
+            @onSortChange={{this.onSortChange}}
+            @onTextFilterChange={{this.onTextFilterChange}}
+            @sortOptions={{this.sortOptions}}
+            @sortQueryParam="order"
+            @textFilterQueryParam="filter"
+          >
+            <:content as |concepts|>
+              <table class="d-table ai-concepts-list__table">
+                <thead class="d-table__header">
+                  <tr>
+                    <th>{{i18n "discourse_ai.concepts.columns.name"}}</th>
+                    <th>{{i18n "discourse_ai.concepts.columns.status"}}</th>
+                    <th>{{i18n "discourse_ai.concepts.columns.topics"}}</th>
                     {{#if this.showPostsColumn}}
+                      <th>{{i18n "discourse_ai.concepts.columns.posts"}}</th>
+                    {{/if}}
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody class="d-table__body">
+                  {{#each concepts as |concept|}}
+                    <tr
+                      class="ai-concepts-list__row d-table__row"
+                      data-concept-id={{concept.id}}
+                    >
+                      <td class="d-table__cell --overview">
+                        <LinkTo
+                          class="d-table__overview-link"
+                          @model={{concept.id}}
+                          @route="adminPlugins.show.discourse-ai-concepts.edit"
+                        >
+                          <span class="d-table__overview-name">
+                            {{concept.name}}
+                          </span>
+                        </LinkTo>
+                        {{#if concept.description}}
+                          <div class="ai-concepts-list__description">
+                            {{concept.description}}
+                          </div>
+                        {{/if}}
+                        {{#if concept.aliases.length}}
+                          <div class="ai-concepts-list__aliases">
+                            {{#each concept.aliases as |aliasName|}}
+                              <span class="ai-concepts-list__alias">
+                                {{aliasName}}
+                              </span>
+                            {{/each}}
+                          </div>
+                        {{/if}}
+                        {{#if concept.parent_name}}
+                          <div class="ai-concepts-list__parent">
+                            {{i18n
+                              "discourse_ai.concepts.parent_label"
+                              name=concept.parent_name
+                            }}
+                          </div>
+                        {{/if}}
+                      </td>
                       <td class="d-table__cell --detail">
                         <div class="d-table__mobile-label">
-                          {{i18n "discourse_ai.concepts.columns.posts"}}
+                          {{i18n "discourse_ai.concepts.columns.status"}}
                         </div>
-                        {{concept.posts_count}}
-                      </td>
-                    {{/if}}
-                    <td class="d-table__cell --controls">
-                      <div class="d-table__cell-actions">
-                        <DButton
-                          class="btn-default btn-small ai-concepts-list__edit-btn"
-                          @label="discourse_ai.concepts.edit"
-                          @route="adminPlugins.show.discourse-ai-concepts.edit"
-                          @routeModels={{concept.id}}
-                        />
-                        <DMenu
-                          class="btn-default btn-small ai-concepts-list__actions-menu"
-                          @icon="ellipsis-vertical"
-                          @identifier="ai-concept-actions"
-                          @title={{i18n "discourse_ai.concepts.open_actions"}}
+                        <span
+                          class="ai-concept-status"
+                          data-status={{concept.status}}
                         >
-                          <:content as |args|>
-                            <DDropdownMenu as |dropdown|>
-                              {{#if (eq concept.status "candidate")}}
+                          {{i18n
+                            (concat
+                              "discourse_ai.concepts.statuses." concept.status
+                            )
+                          }}
+                        </span>
+                      </td>
+                      <td class="d-table__cell --detail">
+                        <div class="d-table__mobile-label">
+                          {{i18n "discourse_ai.concepts.columns.topics"}}
+                        </div>
+                        {{concept.topics_count}}
+                      </td>
+                      {{#if this.showPostsColumn}}
+                        <td class="d-table__cell --detail">
+                          <div class="d-table__mobile-label">
+                            {{i18n "discourse_ai.concepts.columns.posts"}}
+                          </div>
+                          {{concept.posts_count}}
+                        </td>
+                      {{/if}}
+                      <td class="d-table__cell --controls">
+                        <div class="d-table__cell-actions">
+                          <DButton
+                            class="btn-default btn-small ai-concepts-list__edit-btn"
+                            @label="discourse_ai.concepts.edit"
+                            @route="adminPlugins.show.discourse-ai-concepts.edit"
+                            @routeModels={{concept.id}}
+                          />
+                          <DMenu
+                            class="btn-default btn-small ai-concepts-list__actions-menu"
+                            @icon="ellipsis-vertical"
+                            @identifier="ai-concept-actions"
+                            @title={{i18n "discourse_ai.concepts.open_actions"}}
+                          >
+                            <:content as |args|>
+                              <DDropdownMenu as |dropdown|>
+                                {{#if (eq concept.status "candidate")}}
+                                  <dropdown.item>
+                                    <DButton
+                                      class="btn-transparent ai-concepts-list__promote-btn"
+                                      @action={{fn
+                                        this.promoteConcept
+                                        concept
+                                        args.close
+                                      }}
+                                      @icon="check"
+                                      @label="discourse_ai.concepts.promote"
+                                    />
+                                  </dropdown.item>
+                                {{/if}}
+
+                                {{#unless (eq concept.status "retired")}}
+                                  <dropdown.item>
+                                    <DButton
+                                      class="btn-transparent ai-concepts-list__merge-btn"
+                                      @action={{fn
+                                        this.openMergeModal
+                                        concept
+                                        args.close
+                                      }}
+                                      @icon="code-merge"
+                                      @label="discourse_ai.concepts.merge.action"
+                                    />
+                                  </dropdown.item>
+                                {{/unless}}
+
                                 <dropdown.item>
                                   <DButton
-                                    class="btn-transparent ai-concepts-list__promote-btn"
+                                    class="btn-transparent ai-concepts-list__retire-btn"
                                     @action={{fn
-                                      this.promoteConcept
+                                      this.toggleRetireConcept
                                       concept
                                       args.close
                                     }}
-                                    @icon="check"
-                                    @label="discourse_ai.concepts.promote"
+                                    @icon="box-archive"
+                                    @label={{if
+                                      (eq concept.status "retired")
+                                      "discourse_ai.concepts.reactivate"
+                                      "discourse_ai.concepts.retire"
+                                    }}
                                   />
                                 </dropdown.item>
-                              {{/if}}
 
-                              {{#unless (eq concept.status "retired")}}
                                 <dropdown.item>
                                   <DButton
-                                    class="btn-transparent ai-concepts-list__merge-btn"
+                                    class="btn-transparent btn-danger ai-concepts-list__delete-btn"
                                     @action={{fn
-                                      this.openMergeModal
+                                      this.deleteConcept
                                       concept
                                       args.close
                                     }}
-                                    @icon="code-merge"
-                                    @label="discourse_ai.concepts.merge.action"
+                                    @icon="trash-can"
+                                    @label="discourse_ai.concepts.delete"
                                   />
                                 </dropdown.item>
-                              {{/unless}}
+                              </DDropdownMenu>
+                            </:content>
+                          </DMenu>
+                        </div>
+                      </td>
+                    </tr>
+                  {{/each}}
+                </tbody>
+              </table>
 
-                              <dropdown.item>
-                                <DButton
-                                  class="btn-transparent ai-concepts-list__retire-btn"
-                                  @action={{fn
-                                    this.toggleRetireConcept
-                                    concept
-                                    args.close
-                                  }}
-                                  @icon="box-archive"
-                                  @label={{if
-                                    (eq concept.status "retired")
-                                    "discourse_ai.concepts.reactivate"
-                                    "discourse_ai.concepts.retire"
-                                  }}
-                                />
-                              </dropdown.item>
-
-                              <dropdown.item>
-                                <DButton
-                                  class="btn-transparent btn-danger ai-concepts-list__delete-btn"
-                                  @action={{fn
-                                    this.deleteConcept
-                                    concept
-                                    args.close
-                                  }}
-                                  @icon="trash-can"
-                                  @label="discourse_ai.concepts.delete"
-                                />
-                              </dropdown.item>
-                            </DDropdownMenu>
-                          </:content>
-                        </DMenu>
-                      </div>
-                    </td>
-                  </tr>
-                {{/each}}
-              </tbody>
-            </table>
-
-            {{#if this.hasMore}}
-              <div class="ai-concepts-list__pagination">
-                <DButton
-                  class="btn-default ai-concepts-list__load-more"
-                  @action={{this.loadMore}}
-                  @label="discourse_ai.concepts.load_more"
-                />
-              </div>
-            {{/if}}
-          </:content>
-        </DFilterControls>
+              {{#if this.hasMore}}
+                <div class="ai-concepts-list__pagination">
+                  <DButton
+                    class="btn-default ai-concepts-list__load-more"
+                    @action={{this.loadMore}}
+                    @label="discourse_ai.concepts.load_more"
+                  />
+                </div>
+              {{/if}}
+            </:content>
+          </DFilterControls>
+        {{/if}}
       {{else}}
         <AdminConfigAreaEmptyList
           class="ai-concepts-list__empty"

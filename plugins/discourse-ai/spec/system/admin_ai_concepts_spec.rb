@@ -227,4 +227,25 @@ describe "Admin AI concepts" do
   ensure
     DiscourseAi::InferredConcepts::Seeder.reset_status!
   end
+
+  it "explores the concept hierarchy in Tree and Depth map views and detaches nested concepts" do
+    visit "/admin/plugins/discourse-ai/ai-concepts"
+
+    find("[data-view='tree']").click
+    expect(page).to have_css(".ai-concepts-health")
+    expect(page).to have_css(".ai-concepts-tree__table")
+    expect(page).to have_css(".ai-concepts-tree__row[data-concept-id='#{helm.id}']", text: "Helm")
+
+    find("[data-view='icicle']").click
+    expect(page).to have_css(".ai-concepts-icicle__svg")
+    expect(page).to have_css(".ai-concepts-inspector__title", text: "Helm")
+
+    find(".ai-concepts-inspector__detach-btn").click
+    expect(page).to have_css(".ai-concepts-lineage__root-tag")
+    expect(helm.reload.parent_id).to be_nil
+
+    visit "/admin/plugins/discourse-ai/ai-concepts/#{kubernetes.id}/edit"
+    expect(page).to have_css(".ai-concept-editor__hierarchy-card")
+    expect(page).to have_css(".ai-concepts-lineage--editor a", text: "Infrastructure")
+  end
 end

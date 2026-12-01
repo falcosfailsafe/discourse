@@ -48,6 +48,61 @@ module DiscourseAi
                }
       end
 
+      def tree
+        include_retired = ActiveModel::Type::Boolean.new.cast(params[:include_retired])
+        scope = include_retired ? InferredConcept.all : InferredConcept.where.not(status: :retired)
+        concepts =
+          scope
+            .select(:id, :name, :slug, :status, :aliases, :parent_id)
+            .order(Arel.sql("lower(name) ASC, id ASC"))
+            .to_a
+
+        ids = concepts.map(&:id)
+        topics_counts =
+          if ids.any?
+            InferredConceptTopic.where(inferred_concept_id: ids).group(:inferred_concept_id).count
+          else
+            {}
+          end
+        posts_counts =
+          if ids.any?
+            InferredConceptPost.where(inferred_concept_id: ids).group(:inferred_concept_id).count
+          else
+            {}
+          end
+
+        raw_counts = InferredConcept.group(:status).count
+        counts = {
+          active: raw_counts["active"] || 0,
+          candidate: raw_counts["candidate"] || 0,
+          retired: raw_counts["retired"] || 0,
+        }
+
+        nodes =
+          concepts.map do |c|
+            {
+              id: c.id,
+              name: c.name,
+              slug: c.slug,
+              status: c.status,
+              aliases: Array(c.aliases),
+              parent_id: c.parent_id,
+              topics_count: topics_counts[c.id] || 0,
+              posts_count: posts_counts[c.id] || 0,
+            }
+          end
+
+        render json: {
+                 nodes: nodes,
+                 meta: {
+                   counts: counts,
+                   enabled: SiteSetting.inferred_concepts_enabled,
+                   embeddings_enabled: DiscourseAi::Embeddings.enabled?,
+                   posts_enabled: SiteSetting.inferred_concepts_daily_posts_limit > 0,
+                 },
+               }
+      end
+
       def show
         concept = InferredConcept.includes(:parent, :children).find(params[:id])
 
@@ -68,9 +123,23 @@ module DiscourseAi
             .select { |link| guardian.can_see?(link.topic) }
 
         concepts_by_topic_id = load_concepts_by_topic_id(topic_links.map(&:topic_id))
+        children = concept.children.order(:name).to_a
+        child_ids = children.map(&:id)
+        child_topics_counts =
+          if child_ids.any?
+            InferredConceptTopic
+              .where(inferred_concept_id: child_ids)
+              .group(:inferred_concept_id)
+              .count
+          else
+            {}
+          end
+        child_children_counts =
+          child_ids.any? ? InferredConcept.where(parent_id: child_ids).group(:parent_id).count : {}
 
         render json: {
                  ai_concept: serialize_concept(concept),
+                 ancestors: load_ancestors(concept),
                  topics_total: topics_total,
                  topics:
                    topic_links.map do |link|
@@ -85,10 +154,15 @@ module DiscourseAi
                      }
                    end,
                  children:
-                   concept
-                     .children
-                     .order(:name)
-                     .map do |child| { id: child.id, name: child.name, status: child.status } end,
+                   children.map do |child|
+                     {
+                       id: child.id,
+                       name: child.name,
+                       status: child.status,
+                       topics_count: child_topics_counts[child.id] || 0,
+                       children_count: child_children_counts[child.id] || 0,
+                     }
+                   end,
                  neighbor_concepts: load_neighbor_concepts(concept),
                  co_occurring_concepts: load_co_occurring_concepts(concept, visible_links_scope),
                }
@@ -328,6 +402,10 @@ module DiscourseAi
         end
 
         raw
+      end
+
+      def load_ancestors(concept)
+        DiscourseAi::InferredConcepts::Hierarchy.ancestors_for([concept.id])[concept.id] || []
       end
 
       def load_concepts_by_topic_id(topic_ids)

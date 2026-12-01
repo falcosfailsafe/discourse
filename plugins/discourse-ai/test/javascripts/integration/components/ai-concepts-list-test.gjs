@@ -667,4 +667,166 @@ module("Integration | Component | AiConceptsList", function (hooks) {
       .dom('[data-concept-id="99"]')
       .doesNotExist("ignores stale out-of-order search response");
   });
+
+  test("switches between List, Tree, and Depth map views and detaches inverted subtrees", async function (assert) {
+    let detachedPayload = null;
+    let treeNodes = [
+      {
+        id: 1,
+        name: "Docker Hosting",
+        slug: "docker-hosting",
+        status: "active",
+        aliases: [],
+        parent_id: null,
+        topics_count: 40,
+        posts_count: 0,
+      },
+      {
+        id: 2,
+        name: "Hosting Costs",
+        slug: "hosting-costs",
+        status: "active",
+        aliases: [],
+        parent_id: 1,
+        topics_count: 15,
+        posts_count: 0,
+      },
+      {
+        id: 3,
+        name: "Platform Migration",
+        slug: "platform-migration",
+        status: "active",
+        aliases: ["migration"],
+        parent_id: 2,
+        topics_count: 120,
+        posts_count: 0,
+      },
+      {
+        id: 4,
+        name: "Security",
+        slug: "security",
+        status: "active",
+        aliases: [],
+        parent_id: null,
+        topics_count: 30,
+        posts_count: 0,
+      },
+    ];
+
+    pretender.get("/admin/plugins/discourse-ai/ai-concepts/tree.json", () => {
+      return response(200, {
+        nodes: treeNodes,
+        meta: {
+          counts: { active: 4, candidate: 0, retired: 0 },
+          enabled: true,
+          embeddings_enabled: true,
+          posts_enabled: false,
+        },
+      });
+    });
+
+    pretender.get("/admin/plugins/discourse-ai/ai-concepts/3.json", () => {
+      return response(200, {
+        ai_concept: {
+          id: 3,
+          name: "Platform Migration",
+          description: "Migrating communities between forum engines.",
+          status: "active",
+        },
+        neighbor_concepts: [
+          { id: 4, name: "Security", status: "active", similarity: 0.82 },
+        ],
+      });
+    });
+
+    pretender.put("/admin/plugins/discourse-ai/ai-concepts/3.json", (req) => {
+      detachedPayload = JSON.parse(req.requestBody);
+      treeNodes = treeNodes.map((n) =>
+        n.id === 3 ? { ...n, parent_id: null } : n
+      );
+      return response(200, {
+        ai_concept: { id: 3, name: "Platform Migration", parent_id: null },
+      });
+    });
+
+    pretender.get("/admin/plugins/discourse-ai/ai-concepts.json", () => {
+      return response(200, {
+        ai_concepts: treeNodes,
+        meta: {
+          total: treeNodes.length,
+          page: 1,
+          per_page: 50,
+          has_more: false,
+          counts: { active: 4, candidate: 0, retired: 0 },
+          enabled: true,
+          embeddings_enabled: true,
+          posts_enabled: false,
+        },
+      });
+    });
+
+    const model = {
+      ai_concepts: treeNodes,
+      meta: {
+        total: 4,
+        page: 1,
+        per_page: 50,
+        has_more: false,
+        counts: { active: 4, candidate: 0, retired: 0 },
+        enabled: true,
+        embeddings_enabled: true,
+        posts_enabled: false,
+      },
+    };
+
+    await render(<template><AiConceptsList @model={{model}} /></template>);
+
+    assert
+      .dom(".ai-concepts-view-switcher__tab")
+      .exists({ count: 3 }, "renders List, Tree, and Depth map view tabs");
+
+    await click('[data-view="tree"]');
+
+    assert
+      .dom(".ai-concepts-health")
+      .exists("renders the taxonomy health summary strip");
+    assert
+      .dom(".ai-concepts-tree__table")
+      .exists("renders the collapsible indented tree table");
+
+    await click('[data-preset="inversion"]');
+
+    assert
+      .dom('[data-concept-id="3"] .ai-concepts-flag.--inversion')
+      .exists("flags the topic-inversion row when filtering by inversions");
+
+    await click('[data-view="icicle"]');
+
+    assert
+      .dom(".ai-concepts-icicle__svg")
+      .exists("renders the zoomable depth map SVG");
+    assert
+      .dom(".ai-concepts-inspector__title")
+      .includesText("Platform Migration", "selects concept in the inspector");
+    assert
+      .dom(".ai-concepts-inspector__desc")
+      .includesText(
+        "Migrating communities between forum engines.",
+        "lazily loads description into the inspector"
+      );
+    assert
+      .dom(".ai-concepts-inspector")
+      .includesText(
+        "Security",
+        "displays cross-branch neighbor concepts from details endpoint"
+      );
+
+    await click(".ai-concepts-inspector__detach-btn");
+
+    assert.strictEqual(
+      detachedPayload.ai_concept.parent_id,
+      null,
+      "detaches the inverted concept to top level via PUT"
+    );
+  });
 });

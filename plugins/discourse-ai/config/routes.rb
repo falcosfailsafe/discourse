@@ -264,6 +264,7 @@ Discourse::Application.routes.draw do
               controller: "discourse_ai/admin/ai_concepts" do
       member { post :merge }
       collection do
+        get :tree
         post :curate
         post :seed
       end

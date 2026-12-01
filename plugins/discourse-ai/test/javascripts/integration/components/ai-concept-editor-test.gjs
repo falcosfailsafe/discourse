@@ -347,4 +347,87 @@ module("Integration | Component | AiConceptEditor", function (hooks) {
       "saves the searched parent_id"
     );
   });
+
+  test("renders hierarchy context breadcrumb, depth warning, and quick reparent actions", async function (assert) {
+    const payloads = [];
+    pretender.put("/admin/plugins/discourse-ai/ai-concepts/50.json", (req) => {
+      const body = JSON.parse(req.requestBody);
+      payloads.push(body);
+      return response(200, {
+        ai_concept: {
+          id: 50,
+          name: "NGINX",
+          slug: "nginx",
+          description: "Reverse proxy",
+          aliases: [],
+          status: "active",
+          parent_id: body.ai_concept.parent_id,
+          parent_name: body.ai_concept.parent_id === 30 ? "Containers" : null,
+        },
+      });
+    });
+
+    const model = {
+      isNew: false,
+      concept: {
+        id: 50,
+        name: "NGINX",
+        slug: "nginx",
+        description: "Reverse proxy",
+        aliases: [],
+        status: "active",
+        parent_id: 40,
+        parent_name: "Reverse Proxy",
+      },
+      ancestors: [
+        { id: 10, name: "Platform", status: "active" },
+        { id: 20, name: "Deployment", status: "active" },
+        { id: 30, name: "Containers", status: "active" },
+        { id: 40, name: "Reverse Proxy", status: "active" },
+      ],
+      children: [
+        {
+          id: 60,
+          name: "HTTP/2 Buffering",
+          status: "active",
+          topics_count: 4,
+          children_count: 2,
+        },
+      ],
+      topicsTotal: 11,
+      neighborConcepts: [],
+      coOccurringConcepts: [],
+      topics: [],
+    };
+
+    await render(<template><AiConceptEditor @model={{model}} /></template>);
+
+    assert
+      .dom(".ai-concept-editor__hierarchy-card")
+      .exists("renders hierarchy context card");
+    assert
+      .dom(".ai-concepts-lineage--editor .ai-concepts-lineage__crumb")
+      .exists({ count: 4 }, "renders all clickable ancestor crumbs");
+    assert
+      .dom(".ai-concept-editor__depth-warning")
+      .exists("shows deep-nesting warning at Level 5+");
+    assert
+      .dom(".ai-concept-editor__child-meta")
+      .includesText("4 topics", "shows child topic count")
+      .includesText("2 sub", "shows grandchild count");
+
+    await click(".ai-concept-editor__move-up-btn");
+    assert.strictEqual(
+      payloads[0].ai_concept.parent_id,
+      30,
+      "moves concept up under its grandparent"
+    );
+
+    await click(".ai-concept-editor__detach-btn");
+    assert.strictEqual(
+      payloads[1].ai_concept.parent_id,
+      null,
+      "detaches concept directly to top level"
+    );
+  });
 });
