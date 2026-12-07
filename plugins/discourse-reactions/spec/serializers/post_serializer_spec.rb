@@ -189,4 +189,38 @@ describe PostSerializer do
       )
     end
   end
+
+  describe "preloaded associations fast path" do
+    it "reads preloaded association targets without building PostAction default_extensions" do
+      preloaded_post = Post.find(post_1.id)
+      DiscourseReactions::ReactionsSerializerHelpers.preload_post_reactions(
+        [preloaded_post],
+        user_1,
+      )
+
+      allow(PostAction).to receive(:default_extensions).and_call_original
+
+      guardian = Guardian.new(user_1)
+      current_reaction =
+        DiscourseReactions::ReactionsSerializerHelpers.current_user_reaction_for_post(
+          preloaded_post,
+          guardian,
+        )
+      used_main =
+        DiscourseReactions::ReactionsSerializerHelpers.current_user_used_main_reaction_for_post(
+          preloaded_post,
+          guardian,
+        )
+      like_action =
+        DiscourseReactions::ReactionsSerializerHelpers.like_action_for_post(
+          preloaded_post,
+          guardian,
+        )
+
+      expect(PostAction).not_to have_received(:default_extensions)
+      expect(current_reaction[:id]).to eq("otter")
+      expect(used_main).to eq(false)
+      expect(like_action).to be_present
+    end
+  end
 end
