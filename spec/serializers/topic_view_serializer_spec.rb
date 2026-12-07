@@ -715,4 +715,38 @@ RSpec.describe TopicViewSerializer do
       end
     end
   end
+
+  describe "hoisted actions_summary invariants" do
+    it "matches standalone PostSerializer output while avoiding per-action lookups" do
+      multi_topic = Fabricate(:topic)
+      post1 = Fabricate(:post, topic: multi_topic, user: admin)
+      post2 = Fabricate(:post, topic: multi_topic, user: user)
+      post3 = Fabricate(:post, topic: multi_topic, user: admin)
+      PostActionCreator.like(user, post1)
+
+      guardian = Guardian.new(user)
+      topic_view = TopicView.new(multi_topic.id, user)
+
+      allow(SiteSetting).to receive(:flag_post_allowed_groups_map).and_call_original
+
+      serializer = TopicViewSerializer.new(topic_view, scope: guardian, root: false)
+      serialized_posts = serializer.posts
+
+      expect(SiteSetting).to have_received(:flag_post_allowed_groups_map).once
+
+      allow(guardian).to receive(:post_topic_including_deleted).and_call_original
+      base_opts = serializer.send(:build_base_can_act_opts)
+      topic_view.post_action_type_view.types.each do |sym, id|
+        base_opts[:action_type_id] = id
+        guardian.post_can_act?(post1, sym, opts: base_opts, can_see_post: true)
+      end
+      expect(guardian).not_to have_received(:post_topic_including_deleted)
+
+      topic_view.posts.each_with_index do |post, idx|
+        standalone = PostSerializer.new(post, scope: Guardian.new(user), root: false)
+        standalone.topic_view = topic_view
+        expect(serialized_posts[idx][:actions_summary]).to eq(standalone.actions_summary)
+      end
+    end
+  end
 end
