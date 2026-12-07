@@ -181,6 +181,23 @@ RSpec.describe SiteSettings::DefaultsProvider do
     end
   end
 
+  describe ".get direct lookup" do
+    before do
+      settings.defaults.load_setting("bool_default", true, zh_CN: false)
+      settings.defaults.load_setting("nil_locale", "en_val", zh_CN: nil)
+    end
+
+    it "does not duplicate the full defaults hash when no modifier is registered" do
+      allow(settings.defaults).to receive(:all).and_call_original
+
+      expect(settings.defaults.get(:bool_default)).to eq(true)
+      expect(settings.defaults.get("bool_default", "zh_CN")).to eq(false)
+      expect(settings.defaults.get(:nil_locale, "zh_CN")).to eq(nil)
+      expect(settings.defaults.get(:bool_default, nil)).to eq(true)
+      expect(settings.defaults).not_to have_received(:all)
+    end
+  end
+
   describe "upcoming change default overrides" do
     before do
       settings.setting(:suggested_topics_max_days_old, 365)
