@@ -17,7 +17,22 @@ module Boards
       # With the board & column details preloaded for
       # each card.
       def call
-        cards = cards_query(readable_board_ids).to_a
+        topic_ids = Array(topics).map(&:id)
+        return {} if topic_ids.empty?
+
+        cards = Boards::Card.topic.with_column.where(topic_id: topic_ids).to_a
+        return {} if cards.empty?
+
+        allowed_board_ids = readable_board_ids(cards.map(&:board_id).uniq)
+        return {} if allowed_board_ids.empty?
+
+        cards.select! { |card| allowed_board_ids.include?(card.board_id) }
+        return {} if cards.empty?
+
+        ActiveRecord::Associations::Preloader.new(
+          records: cards,
+          associations: %i[column board],
+        ).call
 
         cards
           .group_by(&:topic_id)
@@ -33,19 +48,11 @@ module Boards
 
       private
 
-      def cards_query(readable_board_ids)
-        Boards::Card
-          .topic
-          .with_column
-          .where(topic_id: Array(topics).map(&:id), board_id: readable_board_ids)
-          .includes(:column, :board)
-      end
-
-      def readable_board_ids
+      def readable_board_ids(board_ids)
         member_boards = Boards::Board.with_any_acl_permissions(guardian, %w[view edit manage])
         anonymous_boards = Boards::Board.with_any_acl_permissions(Guardian.new, %w[view])
 
-        member_boards.or(anonymous_boards).pluck(:id).to_set
+        member_boards.or(anonymous_boards).where(id: board_ids).pluck(:id).to_set
       end
     end
   end
