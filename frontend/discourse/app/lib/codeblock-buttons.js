@@ -31,18 +31,24 @@ import { i18n } from "discourse-i18n";
 // Make sure to run .cleanup() on the instance once you are done to
 // remove click events.
 export default class CodeblockButtons {
-  static applyScrollbarOffsets(pendingOffsets) {
+  static applyScrollbarOffsets(pendingOffsets, { skipZero = false } = {}) {
     if (!pendingOffsets.length) {
       return;
     }
 
     // Read every scrollbar gutter before writing any of them back so a single
     // layout pass covers all code blocks across the entire render batch.
-    const gutters = pendingOffsets.map(
-      ([, codeBlock]) => codeBlock.offsetWidth - codeBlock.clientWidth
+    const gutters = pendingOffsets.map(([, codeBlock]) =>
+      codeBlock.isConnected ? codeBlock.offsetWidth - codeBlock.clientWidth : 0
     );
 
-    pendingOffsets.forEach(([wrapperEl], index) => {
+    pendingOffsets.forEach(([wrapperEl, codeBlock], index) => {
+      if (!codeBlock.isConnected) {
+        return;
+      }
+      if (skipZero && gutters[index] <= 0) {
+        return;
+      }
       wrapperEl.style.insetInlineEnd = `${gutters[index]}px`;
     });
   }

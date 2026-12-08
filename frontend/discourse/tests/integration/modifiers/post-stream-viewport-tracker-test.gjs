@@ -366,5 +366,54 @@ module(
         tracker.destroy();
       }
     });
+
+    test("does not cloak 0-height CSS-hidden posts", async function (assert) {
+      const tracker = new PostStreamViewportTracker({ monotonic: false });
+      const post = { id: 401, post_number: 1 };
+
+      await render(
+        <template>
+          <div class="hidden-container" style="display: none">
+            {{#let (tracker.getCloakingData post) as |cloakingData|}}
+              <div
+                class={{if cloakingData.active "post-stream--cloaked"}}
+                data-post-number={{post.post_number}}
+                style={{cloakingData.style}}
+                {{tracker.registerPost post}}
+              >
+                {{#unless cloakingData.active}}
+                  <div class="post-body" style="height: 50px"></div>
+                {{/unless}}
+              </div>
+            {{/let}}
+          </div>
+        </template>
+      );
+
+      try {
+        const el = this.element.querySelector(
+          '.hidden-container [data-post-number="1"]'
+        );
+        tracker.trackCloakedPosts({
+          target: el,
+          isIntersecting: false,
+          intersectionRatio: 0,
+          intersectionRect: { height: 0 },
+        });
+        await settled();
+
+        assert
+          .dom('.hidden-container [data-post-number="1"]')
+          .doesNotHaveClass(
+            "post-stream--cloaked",
+            "does not cloak a 0-height CSS-hidden post"
+          );
+        assert
+          .dom('.hidden-container [data-post-number="1"] .post-body')
+          .exists("keeps body mounted inside CSS-hidden container");
+      } finally {
+        tracker.destroy();
+      }
+    });
   }
 );

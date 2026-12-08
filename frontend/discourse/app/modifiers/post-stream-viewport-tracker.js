@@ -369,8 +369,16 @@ export default class PostStreamViewportTracker {
         this.#trackOnlyElements.delete(element);
         if (!trackOnly) {
           this.#cloakingObserver?.unobserve(element);
+          if (!this.#monotonic && post) {
+            this.#uncloakedPostNumbers.delete(post.post_number);
+            this.#cloakingStates.delete(post);
+          }
         }
         this.#viewportObserver?.unobserve(element);
+      }
+
+      if (post && this.#postsOnScreen[post.post_number]?.element === element) {
+        delete this.#postsOnScreen[post.post_number];
       }
     };
   });
@@ -604,12 +612,16 @@ export default class PostStreamViewportTracker {
       !post ||
       cloakingPrevented.posts.has(post.id) ||
       this.#cloakingStates.has(post) ||
+      this.#uncloakedPostNumbers.has(post.post_number) ||
       this.#cloakedPostsData.has(post.id)
     ) {
       return;
     }
 
-    const height = Math.max(48, Math.round(estimatedHeightPx));
+    const height = Math.max(
+      48,
+      Math.round(this.#cloakedHeights.get(post.id) ?? estimatedHeightPx)
+    );
     const style =
       `height:${height}px !important;` + "box-sizing: border-box !important;";
 
@@ -628,6 +640,12 @@ export default class PostStreamViewportTracker {
   captureCloakedAndMeasuredHeights() {
     const heights = Object.create(null);
 
+    for (const [postId, height] of this.#cloakedHeights) {
+      if (height > 0) {
+        heights[postId] = Math.round(height);
+      }
+    }
+
     for (const element of this.#observedPostElements) {
       if (this.#trackOnlyElements.has(element)) {
         continue;
@@ -640,7 +658,7 @@ export default class PostStreamViewportTracker {
 
       const state = this.#cloakingStates.get(post);
       if (state?.data?.active && this.#cloakedHeights.has(post.id)) {
-        heights[post.id] = this.#cloakedHeights.get(post.id);
+        heights[post.id] = Math.round(this.#cloakedHeights.get(post.id));
       } else {
         const height = element.getBoundingClientRect().height;
         if (height > 0) {
@@ -710,21 +728,25 @@ export default class PostStreamViewportTracker {
         this.#cloakedPostsData.delete(post.id);
       }
     } else {
-      // entering the cloaking area
-      this.#uncloakedPostNumbers.delete(postNumber);
-
       // If the post is already actively cloaked in the DOM, keep its stored placeholder
       // height instead of re-measuring the placeholder box on observer resets.
       const existingData = this.#cloakedPostsData.get(post.id);
-      if (
-        !(this.#cloakingStates.get(post)?.data?.active && existingData?.active)
-      ) {
+      const alreadyCloaked =
+        this.#cloakingStates.get(post)?.data?.active && existingData?.active;
+
+      if (!alreadyCloaked) {
         // saves the current post height to prevent jumps while scrolling with existing cloaked posts
         // we are using `getBoundingClientRect().height` because the element height is a floating number and
         // `element.offsetHeight` returns an integer, which causes rounding error issues in the post tracking
         // `getBoundingClientRect()` also ensures that the padding/border were considered.
         // Since the measured height includes them, the box-model needs to be border-box.
         const measuredHeight = target.getBoundingClientRect().height;
+        if (measuredHeight <= 0) {
+          // Element is hidden via CSS (e.g. inside a collapsed ancestor) or detached;
+          // avoid recording a 0px placeholder height or cloaking a hidden subtree.
+          return;
+        }
+
         const style =
           `height:${measuredHeight}px !important;` +
           `margin:${getComputedStyle(target).margin} !important;` +
@@ -740,6 +762,9 @@ export default class PostStreamViewportTracker {
           );
         }
       }
+
+      // entering the cloaking area
+      this.#uncloakedPostNumbers.delete(postNumber);
     }
 
     // update the cloaking boundaries

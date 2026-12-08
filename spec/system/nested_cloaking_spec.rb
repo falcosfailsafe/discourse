@@ -93,4 +93,62 @@ RSpec.describe "Nested view cloaking" do
       )
     end
   end
+
+  context "with a tall single root containing many descendants" do
+    before_all do
+      root =
+        Fabricate(
+          :post,
+          topic: topic,
+          user: Fabricate(:user),
+          raw: "Tall root post with many nested replies",
+        )
+      # Depth 1 branch with enough height to push later siblings well past the 100% cloaking margin.
+      first_child =
+        Fabricate(
+          :post,
+          topic: topic,
+          user: Fabricate(:user),
+          raw: "First tall child\n\n#{("Long branch paragraph.\n\n" * 60).strip}",
+          reply_to_post_number: root.post_number,
+        )
+      Fabricate(
+        :post,
+        topic: topic,
+        user: Fabricate(:user),
+        raw: "Deep grandchild under first child",
+        reply_to_post_number: first_child.post_number,
+      )
+      Fabricate(
+        :post,
+        topic: topic,
+        user: Fabricate(:user),
+        raw: "Second child far below the viewport",
+        reply_to_post_number: root.post_number,
+      )
+    end
+
+    it "cloaks off-screen descendant subtrees inside an uncloaked root and uncloaks them on scroll" do
+      resize_window(height: 500) do
+        nested_view.visit_nested(topic)
+        expect(nested_view).to have_nested_view
+
+        expect(page).to have_no_css(
+          ".nested-view__roots > .nested-post:first-child.nested-post--cloaked",
+        )
+        expect(page).to have_css(
+          ".nested-view__roots > .nested-post:first-child .nested-post-children .nested-post--cloaked",
+          wait: 5,
+        )
+
+        send_keys(SystemHelpers::PAGE_BOTTOM_KEY)
+
+        expect(page).to have_css(
+          ".nested-post__article",
+          text: "Second child far below the viewport",
+          wait: 5,
+        )
+      end
+    end
+  end
 end

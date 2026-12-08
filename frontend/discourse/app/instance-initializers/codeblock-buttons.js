@@ -1,5 +1,6 @@
 import { scheduleOnce } from "@ember/runloop";
 import CodeblockButtons from "discourse/lib/codeblock-buttons";
+import { isTesting } from "discourse/lib/environment";
 import { withPluginApi } from "discourse/lib/plugin-api";
 
 export default {
@@ -7,6 +8,15 @@ export default {
     const site = owner.lookup("service:site");
     const siteSettings = owner.lookup("service:site-settings");
     let pendingAttachments = [];
+    let pendingOffsetMeasurements = [];
+    let offsetFlushScheduled = false;
+
+    function flushPendingOffsets() {
+      offsetFlushScheduled = false;
+      const offsets = pendingOffsetMeasurements;
+      pendingOffsetMeasurements = [];
+      CodeblockButtons.applyScrollbarOffsets(offsets, { skipZero: true });
+    }
 
     function flushPendingAttachments() {
       const batch = pendingAttachments;
@@ -25,7 +35,25 @@ export default {
         }
       }
 
-      CodeblockButtons.applyScrollbarOffsets(pendingOffsets);
+      if (!pendingOffsets.length) {
+        return;
+      }
+
+      if (isTesting()) {
+        CodeblockButtons.applyScrollbarOffsets(pendingOffsets);
+        return;
+      }
+
+      // Defer scrollbar-width reads until after the browser paints the newly
+      // mounted posts so reading offsetWidth/clientWidth reuses the clean layout
+      // instead of forcing a synchronous reflow inside afterRender.
+      pendingOffsetMeasurements.push(...pendingOffsets);
+      if (!offsetFlushScheduled) {
+        offsetFlushScheduled = true;
+        requestAnimationFrame(() => {
+          setTimeout(flushPendingOffsets, 0);
+        });
+      }
     }
 
     withPluginApi((api) => {

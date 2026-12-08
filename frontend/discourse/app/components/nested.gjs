@@ -52,24 +52,36 @@ function estimatePostHeight(post) {
   return 140 + Math.min(450, Math.round(cookedLen * 0.22));
 }
 
-function estimateSubtreeMetrics(node, depth = 0, collapseFromDepth = null) {
+function estimateSubtreeMetrics(
+  node,
+  depth = 0,
+  collapseFromDepth = null,
+  expansionState = null
+) {
   if (!node?.post) {
     return { postCount: 0, height: 0 };
+  }
+
+  const state = expansionState?.get(node.post.post_number);
+  if (state?.collapsed) {
+    return { postCount: 1, height: 48 };
   }
 
   let postCount = 1;
   let height = estimatePostHeight(node.post);
 
   const children = node.children;
-  if (
-    children?.length &&
-    (collapseFromDepth == null || depth < collapseFromDepth)
-  ) {
+  const childrenExpanded =
+    state !== undefined
+      ? state.expanded
+      : collapseFromDepth == null || depth < collapseFromDepth;
+  if (children?.length && childrenExpanded) {
     for (const child of children) {
       const childMetrics = estimateSubtreeMetrics(
         child,
         depth + 1,
-        collapseFromDepth
+        collapseFromDepth,
+        expansionState
       );
       postCount += childMetrics.postCount;
       height += childMetrics.height;
@@ -366,6 +378,31 @@ export default class Nested extends Component {
   getCloakingData(post) {
     this.#ensureRootsPrecloaked();
     return this.viewportTracker.getCloakingData(post);
+  }
+
+  @bind
+  precloakChildNodes(childNodes, depth) {
+    if (
+      !childNodes?.length ||
+      this.args.contextMode ||
+      this.args.targetPostNumber
+    ) {
+      return;
+    }
+
+    for (const child of childNodes) {
+      if (!child?.post) {
+        continue;
+      }
+
+      const { height } = estimateSubtreeMetrics(
+        child,
+        depth,
+        this.collapseFromDepth,
+        this.args.expansionState
+      );
+      this.viewportTracker.precloakPost(child.post, height);
+    }
   }
 
   captureRootHeights() {
@@ -702,22 +739,65 @@ export default class Nested extends Component {
       const targetY = restoreAnchor.scrollY;
       const minY = Math.max(0, targetY - viewportHeight);
       const maxY = targetY + viewportHeight * 2;
-      let y = 400;
 
-      for (const node of rootNodes) {
-        const h =
-          cachedHeights[node.post.id] ??
-          estimateSubtreeMetrics(node, 0, this.collapseFromDepth).height;
-        const overlaps = y + h >= minY && y <= maxY;
-        if (!overlaps) {
-          this.viewportTracker.precloakPost(node.post, h);
+      const precloakForRestore = (nodes, depth, startY) => {
+        let y = startY;
+
+        for (const node of nodes) {
+          if (!node?.post) {
+            continue;
+          }
+
+          const h =
+            cachedHeights[node.post.id] ??
+            estimateSubtreeMetrics(
+              node,
+              depth,
+              this.collapseFromDepth,
+              this.args.expansionState
+            ).height;
+          const overlaps = y + h >= minY && y <= maxY;
+
+          if (!overlaps) {
+            this.viewportTracker.precloakPost(node.post, h);
+          } else {
+            const state = this.args.expansionState?.get(node.post.post_number);
+            const childrenExpanded =
+              !state?.collapsed &&
+              (state !== undefined
+                ? state.expanded
+                : this.collapseFromDepth == null ||
+                  depth < this.collapseFromDepth);
+
+            if (node.children?.length && childrenExpanded) {
+              const childrenHeight = node.children.reduce(
+                (sum, child) =>
+                  sum +
+                  (cachedHeights[child.post.id] ??
+                    estimateSubtreeMetrics(
+                      child,
+                      depth + 1,
+                      this.collapseFromDepth,
+                      this.args.expansionState
+                    ).height),
+                0
+              );
+              const ownHeight = Math.max(
+                estimatePostHeight(node.post),
+                h - childrenHeight
+              );
+              precloakForRestore(node.children, depth + 1, y + ownHeight);
+            }
+          }
+
+          y += h;
         }
-        y += h;
-      }
+      };
+
+      precloakForRestore(rootNodes, 0, 400);
       return;
     }
 
-    let uncloakedRoots = 0;
     let uncloakedPosts = 0;
     let estimatedY = 0;
     const heightBudget = viewportHeight * INITIAL_UNCLOAKED_VIEWPORT_MULTIPLIER;
@@ -725,25 +805,44 @@ export default class Nested extends Component {
       ? APPENDED_UNCLOAKED_POST_BUDGET
       : INITIAL_UNCLOAKED_POST_BUDGET;
 
-    for (let i = prevCount; i < rootNodes.length; i++) {
-      const node = rootNodes[i];
-      const { postCount, height } = estimateSubtreeMetrics(
-        node,
-        0,
-        this.collapseFromDepth
-      );
+    const precloakByBudget = (nodes, depth) => {
+      for (const node of nodes) {
+        if (!node?.post) {
+          continue;
+        }
 
-      if (
-        uncloakedRoots < 2 ||
-        (uncloakedPosts < postBudget && estimatedY < heightBudget)
-      ) {
-        uncloakedRoots++;
-        uncloakedPosts += postCount;
-        estimatedY += height;
-      } else {
-        this.viewportTracker.precloakPost(node.post, height);
+        const withinBudget =
+          uncloakedPosts === 0 ||
+          (uncloakedPosts < postBudget && estimatedY < heightBudget);
+
+        if (!withinBudget) {
+          const { height } = estimateSubtreeMetrics(
+            node,
+            depth,
+            this.collapseFromDepth,
+            this.args.expansionState
+          );
+          this.viewportTracker.precloakPost(node.post, height);
+          continue;
+        }
+
+        const state = this.args.expansionState?.get(node.post.post_number);
+        uncloakedPosts++;
+        estimatedY += state?.collapsed ? 48 : estimatePostHeight(node.post);
+
+        const childrenExpanded =
+          !state?.collapsed &&
+          (state !== undefined
+            ? state.expanded
+            : this.collapseFromDepth == null || depth < this.collapseFromDepth);
+
+        if (node.children?.length && childrenExpanded) {
+          precloakByBudget(node.children, depth + 1);
+        }
       }
-    }
+    };
+
+    precloakByBudget(rootNodes.slice(prevCount), 0);
   }
 
   #isRestoredScrollEcho() {
@@ -994,9 +1093,11 @@ export default class Nested extends Component {
     }
 
     const postNumber = this.args.targetPostNumber;
-    const target = document.querySelector(
-      `.nested-view [data-post-number="${postNumber}"]`
-    );
+    const target = Array.from(
+      document.querySelectorAll(
+        `.nested-view [data-post-number="${postNumber}"]`
+      )
+    ).find((element) => !element.closest("[hidden]"));
 
     if (target) {
       // Flush highlight removal so reusing this element starts a new animation.
@@ -1028,9 +1129,48 @@ export default class Nested extends Component {
         behavior: "smooth",
       });
     } else if (this.#scrollAttempts < this.#maxScrollAttempts) {
+      const cloakedPostNumber = this.#findCloakedTargetPostNumber(
+        this.args.rootNodes,
+        postNumber
+      );
+      const cloakedTarget =
+        cloakedPostNumber != null
+          ? document.querySelector(
+              `.nested-view [data-cloaked-post-number="${cloakedPostNumber}"]`
+            )
+          : null;
+      if (cloakedTarget) {
+        cloakedTarget.scrollIntoView({ block: "center" });
+      }
       this.#scrollAttempts++;
       this.#retryTimer = schedule("afterRender", this, this.#scrollToTarget);
     }
+  }
+
+  #findCloakedTargetPostNumber(nodes, targetPostNumber) {
+    for (const node of nodes || []) {
+      if (!node?.post) {
+        continue;
+      }
+
+      if (node.post.post_number === targetPostNumber) {
+        return node.post.post_number;
+      }
+
+      if (node.children?.length) {
+        const found = this.#findCloakedTargetPostNumber(
+          node.children,
+          targetPostNumber
+        );
+        if (found != null) {
+          return this.viewportTracker.getCloakingData(node.post).active
+            ? node.post.post_number
+            : found;
+        }
+      }
+    }
+
+    return null;
   }
 
   #nestedURL(postNumber = null) {
@@ -1170,6 +1310,7 @@ export default class Nested extends Component {
                 @permanentlyDeletePost={{@permanentlyDeletePost}}
                 @post={{focusedNode.post}}
                 @postSelected={{@postSelected}}
+                @precloakNodes={{this.precloakChildNodes}}
                 @rebakePost={{@rebakePost}}
                 @recoverPost={{@recoverPost}}
                 @registerPost={{this.viewportTracker.registerPost}}
@@ -1309,6 +1450,7 @@ export default class Nested extends Component {
               @permanentlyDeletePost={{@permanentlyDeletePost}}
               @post={{node.post}}
               @postSelected={{@postSelected}}
+              @precloakNodes={{unless @contextMode this.precloakChildNodes}}
               @rebakePost={{@rebakePost}}
               @recoverPost={{@recoverPost}}
               @registerPost={{this.viewportTracker.registerPost}}
