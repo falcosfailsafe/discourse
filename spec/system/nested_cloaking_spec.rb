@@ -68,5 +68,29 @@ RSpec.describe "Nested view cloaking" do
         ".nested-view__roots > .nested-post:first-child.nested-post--cloaked",
       )
     end
+
+    it "cloaks distant lower-post-number roots when sorted by top" do
+      last_root =
+        topic
+          .posts
+          .where("reply_to_post_number IS NULL OR reply_to_post_number = 1")
+          .where(post_number: 2..)
+          .order(:post_number)
+          .last
+      last_root.update_columns(like_count: 500)
+
+      nested_view.visit_nested(topic, query: "sort=top")
+      expect(nested_view).to have_nested_view
+
+      # The promoted highest-post-number root is first and visible, while distant
+      # lower-post-number roots remain cloaked despite falling between OP (#1) and it.
+      expect(page).to have_no_css(
+        ".nested-view__roots > .nested-post:first-child.nested-post--cloaked",
+      )
+      expect(page).to have_css(
+        ".nested-view__roots > .nested-post:last-child.nested-post--cloaked",
+        wait: 5,
+      )
+    end
   end
 end

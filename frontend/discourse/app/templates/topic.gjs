@@ -107,6 +107,7 @@ export default <template>
           <Nested
             @ancestorsTruncated={{nested.ancestorsTruncated}}
             @buffered={{nested.buffered}}
+            @cachedRootHeights={{nested.cachedRootHeights}}
             @cancelEditingTopic={{nested.cancelEditingTopic}}
             @canEditTags={{nested.canEditTags}}
             @changeNotice={{nested.changeNotice}}
@@ -142,6 +143,7 @@ export default <template>
             @recoverPost={{nested.recoverPost}}
             @replyToPost={{nested.replyToPost}}
             @rootNodes={{nested.rootNodes}}
+            @saveRootHeights={{nested.saveRootHeights}}
             @saveScrollPosition={{nested.saveScrollPosition}}
             @scrollAnchor={{nested.scrollAnchor}}
             @selectBelow={{nested.selectBelow}}
