@@ -855,6 +855,10 @@ export default class LiveWebrtcService extends Service {
     return this.#localVideo.blurSupported;
   }
 
+  get activeVideoProcessorId() {
+    return this.#localVideo.activeProcessorId;
+  }
+
   get localVideoTrack() {
     return this.#localVideo.track;
   }
@@ -916,6 +920,14 @@ export default class LiveWebrtcService extends Service {
 
   setGateThreshold(value) {
     return this.#localAudio.setGateThreshold(value);
+  }
+
+  reconcileVideoEffects() {
+    return this.#localVideo.reconcileEffects();
+  }
+
+  reconcileAudioProcessors() {
+    return this.#localAudio.reconcileAudioProcessors();
   }
 
   toggleSubtitles() {
