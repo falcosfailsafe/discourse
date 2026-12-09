@@ -23,10 +23,10 @@ exactly as they are.**
 
 | Folder | Model | Download per browser | Languages | License |
 | --- | --- | --- | --- | --- |
-| `ultra-q4/` | Parakeet Ultra, 4-bit encoder (default) | ~410 MB | 25 European | CC-BY-4.0 |
-| `redux-w2a8/` | Parakeet Redux, 2-bit encoder | ~210 MB | 25 European | CC-BY-4.0 |
+| `cohere-transcribe-2-nano-q4/` | Cohere Transcribe 2 Nano (450M), 4-bit (default) | ~272–296 MB | 14 global | Apache-2.0 |
 | `cohere-transcribe-2-q4/` | Cohere Transcribe 2 (2B), 4-bit | ~1.25–1.38 GB | 14 global | Apache-2.0 |
-| `cohere-transcribe-2-nano-q4/` | Cohere Transcribe 2 Nano (450M), 4-bit | ~272–296 MB | 14 global | Apache-2.0 |
+| `ultra-q4/` | Parakeet Ultra, 4-bit encoder | ~410 MB | 25 European | CC-BY-4.0 |
+| `redux-w2a8/` | Parakeet Redux, 2-bit encoder | ~210 MB | 25 European | CC-BY-4.0 |
 
 ### Parakeet folders (`ultra-q4/`, `redux-w2a8/`)
 
@@ -38,18 +38,18 @@ Every Parakeet folder holds the same three files:
 | `decoder_joint-model.int8.onnx` | int8 decoder/joint (runs on WASM) |
 | `vocab.txt` | tokenizer vocabulary |
 
-### Cohere folders (`cohere-transcribe-2-q4/`, `cohere-transcribe-2-nano-q4/`)
+### Cohere folders (`cohere-transcribe-2-nano-q4/`, `cohere-transcribe-2-q4/`)
 
-Every Cohere folder holds the encoder pair (fp16 when `shader-f16` is
-available, fp32 fallback otherwise) and decoder pair (native WGSL decoder plus
-ORT fallback). Word-alignment files (`align.onnx*`) are not used.
+Every Cohere folder holds the WebGPU encoder pair (fp16 when `shader-f16` is
+available, fp32 otherwise) and the native WGSL WebGPU decoder weights.
+Word-alignment files (`align.onnx*`) and the ORT decoder (`decoder.onnx*`) are
+not used.
 
 | File | Purpose |
 | --- | --- |
 | `encoder-fp16.onnx` + `encoder-fp16.onnx.data` | 4-bit encoder with fp16 activations (WebGPU with `shader-f16`) |
-| `encoder.onnx` + `encoder.onnx.data` | 4-bit encoder with fp32 activations (WebGPU fallback) |
+| `encoder.onnx` + `encoder.onnx.data` | 4-bit encoder with fp32 activations (WebGPU without `shader-f16`) |
 | `decoder.bin` + `decoder.json` | 4-bit weights for the native WGSL WebGPU decoder |
-| `decoder.onnx` + `decoder.onnx.data` | fused ORT decoder graph (automatic fallback if WGSL decoder fails) |
 
 To download all four folders using the commits pinned in
 `assets/javascripts/discourse/lib/live/stt-models.js`:
@@ -64,7 +64,7 @@ for model in ultra-q4 redux-w2a8; do
   done
 done
 
-COHERE_FILES="encoder-fp16.onnx encoder-fp16.onnx.data encoder.onnx encoder.onnx.data decoder.bin decoder.json decoder.onnx decoder.onnx.data"
+COHERE_FILES="encoder-fp16.onnx encoder-fp16.onnx.data encoder.onnx encoder.onnx.data decoder.bin decoder.json"
 
 mkdir -p discourse-stt/cohere-transcribe-2-q4
 for f in $COHERE_FILES; do

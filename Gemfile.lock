@@ -6,7 +6,7 @@ GIT
 
 GIT
   remote: https://github.com/falcosfailsafe/discourse_voice_assets.git
-  revision: ae7d6c59ae4487701574936728681ac9f67a68ec
+  revision: b77847d27302caa8cbf3d4b00f4995cc6b5fb4bd
   branch: cohere-transcribe-stt
   specs:
     discourse_voice_assets (0.3.0)

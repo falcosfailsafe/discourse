@@ -21,26 +21,26 @@ module("Live | Unit | Lib | stt-models", function (hooks) {
     localStorage.removeItem("voice:stt-model");
   });
 
-  test("defaults to Parakeet Ultra", function (assert) {
-    assert.strictEqual(DEFAULT_STT_MODEL, "ultra");
-    assert.strictEqual(preferredSttModel(), "ultra");
+  test("defaults to Cohere Transcribe 2 Nano", function (assert) {
+    assert.strictEqual(DEFAULT_STT_MODEL, "cohere_2_nano");
+    assert.strictEqual(preferredSttModel(), "cohere_2_nano");
   });
 
   test("remembers a chosen model and ignores unknown ones", function (assert) {
-    setPreferredSttModel("cohere_2_nano");
-    assert.strictEqual(preferredSttModel(), "cohere_2_nano");
+    setPreferredSttModel("ultra");
+    assert.strictEqual(preferredSttModel(), "ultra");
 
     setPreferredSttModel("v3");
     assert.strictEqual(
       preferredSttModel(),
-      "cohere_2_nano",
+      "ultra",
       "unknown ids aren't stored"
     );
 
     localStorage.setItem("voice:stt-model", "v3");
     assert.strictEqual(
       preferredSttModel(),
-      "ultra",
+      "cohere_2_nano",
       "a stale stored id falls back to the default"
     );
   });
@@ -78,10 +78,10 @@ module("Live | Unit | Lib | stt-models", function (hooks) {
       "https://cdn.example.com/stt/cohere-transcribe-2-nano-q4"
     );
     assert.deepEqual(Object.keys(STT_MODELS), [
+      "cohere_2_nano",
+      "cohere_2",
       "ultra",
       "redux",
-      "cohere_2",
-      "cohere_2_nano",
     ]);
   });
 

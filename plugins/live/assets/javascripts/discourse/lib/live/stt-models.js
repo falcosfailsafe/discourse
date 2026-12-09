@@ -8,13 +8,12 @@ import { i18n } from "discourse-i18n";
 //
 // Order here is the order shown in the selector.
 export const STT_MODELS = {
-  ultra: {
-    engine: "parakeet",
-    path: "ultra-q4",
-  },
-  redux: {
-    engine: "parakeet",
-    path: "redux-w2a8",
+  cohere_2_nano: {
+    engine: "cohere",
+    path: "cohere-transcribe-2-nano-q4",
+    // Pinned upstream ONNX export until mirrored under Discourse/Discourse-STT.
+    defaultUrl:
+      "https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4/resolve/9cc0018099d977756fb517f2f03c118a7661b661",
   },
   cohere_2: {
     engine: "cohere",
@@ -23,16 +22,17 @@ export const STT_MODELS = {
     defaultUrl:
       "https://huggingface.co/rjwittams/cohere-transcribe-2-onnx-q4/resolve/b9c7d3f8e0432961622014271c96cad6b58dce82",
   },
-  cohere_2_nano: {
-    engine: "cohere",
-    path: "cohere-transcribe-2-nano-q4",
-    // Pinned upstream ONNX export until mirrored under Discourse/Discourse-STT.
-    defaultUrl:
-      "https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4/resolve/9cc0018099d977756fb517f2f03c118a7661b661",
+  ultra: {
+    engine: "parakeet",
+    path: "ultra-q4",
+  },
+  redux: {
+    engine: "parakeet",
+    path: "redux-w2a8",
   },
 };
 
-export const DEFAULT_STT_MODEL = "ultra";
+export const DEFAULT_STT_MODEL = "cohere_2_nano";
 
 const DEFAULT_MODEL_ROOT =
   "https://huggingface.co/Discourse/Discourse-STT/resolve/0862913c8a5c08254d1082747c6443a06e062988";
