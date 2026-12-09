@@ -309,7 +309,10 @@ gem "json_completer", require: false
 gem "discourse_ai-tokenizers", require: false
 
 # for the live plugin
-gem "discourse_voice_assets", require: false
+gem "discourse_voice_assets",
+    github: "falcosfailsafe/discourse_voice_assets",
+    branch: "cohere-transcribe-stt",
+    require: false
 gem "ed25519" # TODO: remove this as existing ssl gem should handle this
 gem "Ascii85", require: false
 gem "ruby-rc4", require: false

@@ -1,16 +1,35 @@
 import { i18n } from "discourse-i18n";
 
-// The selectable speech-to-text models. Each is a folder holding the
-// worker's fixed file layout (encoder-model.onnx,
-// decoder_joint-model.int8.onnx, vocab.txt) under one model root: a site's
-// mirror (live_stt_model_base_url) or Discourse's HuggingFace repository.
-// The default root is pinned to a commit because the worker caches by URL:
+// The selectable speech-to-text models. Each entry maps to a folder under one
+// model root (a site's `live_stt_model_base_url` mirror or HuggingFace) plus
+// the worker engine ("parakeet" or "cohere") that knows how to load its files.
+// Default URLs are pinned to a commit because the worker caches by URL:
 // updated weights must arrive under a new URL to ever be downloaded.
 //
 // Order here is the order shown in the selector.
 export const STT_MODELS = {
-  ultra: { path: "ultra-q4" },
-  redux: { path: "redux-w2a8" },
+  ultra: {
+    engine: "parakeet",
+    path: "ultra-q4",
+  },
+  redux: {
+    engine: "parakeet",
+    path: "redux-w2a8",
+  },
+  cohere_2: {
+    engine: "cohere",
+    path: "cohere-transcribe-2-q4",
+    // Pinned upstream ONNX export until mirrored under Discourse/Discourse-STT.
+    defaultUrl:
+      "https://huggingface.co/rjwittams/cohere-transcribe-2-onnx-q4/resolve/b9c7d3f8e0432961622014271c96cad6b58dce82",
+  },
+  cohere_2_nano: {
+    engine: "cohere",
+    path: "cohere-transcribe-2-nano-q4",
+    // Pinned upstream ONNX export until mirrored under Discourse/Discourse-STT.
+    defaultUrl:
+      "https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4/resolve/9cc0018099d977756fb517f2f03c118a7661b661",
+  },
 };
 
 export const DEFAULT_STT_MODEL = "ultra";
@@ -25,9 +44,16 @@ export function isSttModel(model) {
   return Object.hasOwn(STT_MODELS, model);
 }
 
+export function sttModelEngine(model) {
+  return STT_MODELS[model]?.engine || "parakeet";
+}
+
 export function sttModelUrl(model, modelRoot) {
-  const root = (modelRoot || DEFAULT_MODEL_ROOT).replace(/\/$/, "");
-  return `${root}/${STT_MODELS[model].path}`;
+  const entry = STT_MODELS[model];
+  if (modelRoot) {
+    return `${modelRoot.replace(/\/$/, "")}/${entry.path}`;
+  }
+  return entry.defaultUrl || `${DEFAULT_MODEL_ROOT}/${entry.path}`;
 }
 
 export function preferredSttModel() {
@@ -55,4 +81,10 @@ export function setPreferredSttModel(model) {
 
 export function sttModelLabel(model) {
   return i18n(`live.voice_settings.subtitles_models.${model}`);
+}
+
+export function sttModelLanguages(model) {
+  return i18n(
+    `live.voice_settings.subtitles_model_languages.${sttModelEngine(model)}`
+  );
 }
